@@ -1,0 +1,788 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>おみくじ（覗き箱）キオスク</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background-color: #000000;
+    color: #ffffff;
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+    overflow: hidden;
+  }
+
+  /* 本番待機中はマウスカーソルを消す */
+  body.kiosk-active {
+    cursor: none;
+  }
+
+  /* スライド表示エリア */
+  #stage {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background-color: #000000;
+  }
+
+  #slide-image {
+    max-width: 100%;
+    max-height: 100%;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    opacity: 0; /* 初期は暗い（非表示） */
+    transition: opacity 1.5s ease-in-out;
+    pointer-events: none;
+  }
+
+  #slide-image.visible {
+    opacity: 1;
+  }
+
+  /* 起動直後のヒント表示（5秒で自動消去） */
+  #startup-hint {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    background: rgba(30, 30, 30, 0.85);
+    color: #ccc;
+    padding: 8px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    z-index: 50;
+    pointer-events: none;
+    transition: opacity 1s;
+  }
+
+  /* 右上の隠しボタン（3回クリックで設定画面を開く） */
+  #secret-trigger {
+    position: fixed;
+    top: 0;
+    right: 0;
+    width: 120px;
+    height: 120px;
+    z-index: 60;
+    background: transparent;
+  }
+
+  /* 調整・テスト画面パネル */
+  #settings-panel {
+    display: none;
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    width: 390px;
+    max-height: calc(100vh - 32px);
+    overflow-y: auto;
+    background: rgba(20, 24, 32, 0.94);
+    border: 1px solid #4a5568;
+    border-radius: 12px;
+    padding: 18px;
+    z-index: 100;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    cursor: auto;
+    font-size: 14px;
+  }
+
+  #settings-panel.open {
+    display: block;
+  }
+
+  .panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #3a4454;
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+  }
+
+  .panel-header h2 {
+    font-size: 16px;
+    color: #63b3ed;
+  }
+
+  .btn-close {
+    background: #e53e3e;
+    color: #fff;
+    border: none;
+    border-radius: 6px;
+    padding: 5px 12px;
+    cursor: pointer;
+    font-weight: bold;
+  }
+
+  .section {
+    margin-bottom: 16px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #2d3748;
+  }
+
+  .section-title {
+    font-size: 13px;
+    font-weight: bold;
+    color: #a0aec0;
+    margin-bottom: 8px;
+  }
+
+  .camera-box {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+  }
+
+  #camera-preview {
+    width: 110px;
+    height: 82px;
+    background: #000;
+    border: 1px solid #4a5568;
+    border-radius: 6px;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+
+  .meter-area {
+    flex: 1;
+  }
+
+  .brightness-text {
+    font-size: 13px;
+    margin-bottom: 4px;
+  }
+
+  .brightness-value {
+    font-size: 20px;
+    font-weight: bold;
+    color: #f6e05e;
+  }
+
+  .status-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: bold;
+    margin-left: 6px;
+  }
+  .status-open { background: #38a169; color: #fff; }
+  .status-closed { background: #4a5568; color: #e2e8f0; }
+
+  .meter-bar-bg {
+    position: relative;
+    width: 100%;
+    height: 16px;
+    background: #1a202c;
+    border: 1px solid #4a5568;
+    border-radius: 4px;
+    overflow: hidden;
+    margin-top: 6px;
+  }
+
+  .meter-bar-fill {
+    height: 100%;
+    width: 0%;
+    background: linear-gradient(90deg, #3182ce, #f6e05e);
+    transition: width 0.1s linear;
+  }
+
+  .meter-threshold-line {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 3px;
+    background: #fc8181;
+    z-index: 2;
+  }
+
+  .control-row {
+    margin-bottom: 10px;
+  }
+
+  .control-row label {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    font-size: 13px;
+  }
+
+  input[type="range"] {
+    width: 100%;
+    cursor: pointer;
+  }
+
+  input[type="number"], select {
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid #4a5568;
+    background: #1a202c;
+    color: #fff;
+    font-size: 14px;
+  }
+
+  .btn-group {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .btn {
+    flex: 1;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: bold;
+    cursor: pointer;
+    color: #fff;
+    min-width: 110px;
+  }
+
+  .btn-blue { background: #3182ce; }
+  .btn-gray { background: #4a5568; }
+  .btn-green { background: #38a169; }
+  .btn-orange { background: #dd6b20; }
+
+  .btn:hover { opacity: 0.9; }
+
+  .image-status {
+    font-size: 12px;
+    color: #cbd5e0;
+    margin-top: 6px;
+    line-height: 1.5;
+  }
+
+  #config-export-area {
+    display: none;
+    margin-top: 10px;
+    width: 100%;
+    height: 110px;
+    background: #0d1117;
+    color: #68d391;
+    border: 1px solid #4a5568;
+    border-radius: 6px;
+    padding: 8px;
+    font-family: monospace;
+    font-size: 11px;
+  }
+
+  #error-banner {
+    display: none;
+    position: fixed;
+    bottom: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: rgba(229, 62, 62, 0.95);
+    color: #fff;
+    padding: 10px 18px;
+    border-radius: 8px;
+    font-size: 14px;
+    z-index: 200;
+  }
+</style>
+</head>
+<body class="kiosk-active">
+
+  <!-- スライド表示本体 -->
+  <div id="stage">
+    <img id="slide-image" src="" alt="おみくじスライド">
+  </div>
+
+  <!-- 起動時ヒント -->
+  <div id="startup-hint">
+    右上の隅を3回クリック（または「S」キー）で設定・テスト画面を開きます
+  </div>
+
+  <!-- 隠しトリガー -->
+  <div id="secret-trigger" title="3回クリックで設定画面"></div>
+
+  <!-- 調整・テスト画面 -->
+  <div id="settings-panel">
+    <div class="panel-header">
+      <h2>設定・テストパネル</h2>
+      <button class="btn-close" id="btn-close-panel">閉じる</button>
+    </div>
+
+    <!-- カメラと明るさ確認 -->
+    <div class="section">
+      <div class="section-title">1. カメラ明るさセンサーの確認</div>
+      <div class="camera-box">
+        <video id="camera-preview" autoplay playsinline muted></video>
+        <div class="meter-area">
+          <div class="brightness-text">
+            明るさ: <span class="brightness-value" id="val-brightness">0</span>
+            <span class="status-badge status-closed" id="badge-state">閉(暗い)</span>
+          </div>
+          <div class="meter-bar-bg">
+            <div class="meter-bar-fill" id="meter-fill"></div>
+            <div class="meter-threshold-line" id="meter-line"></div>
+          </div>
+          <div style="font-size:11px; color:#a0aec0; margin-top:4px;">
+            赤線より右＝開いた(明るい)と判定
+          </div>
+        </div>
+      </div>
+
+      <div class="control-row" style="margin-top:12px;">
+        <label>
+          <span>明るさ判定のしきい値（赤い線）</span>
+          <strong id="label-threshold">35</strong>
+        </label>
+        <input type="range" id="input-threshold" min="5" max="200" value="35">
+      </div>
+    </div>
+
+    <!-- 画像と演出の設定 -->
+    <div class="section">
+      <div class="section-title">2. スライド画像・演出の設定</div>
+      <div class="control-row">
+        <label><span>使用する画像の枚数（1.jpg ～ N.jpg / 最大200枚）</span></label>
+        <input type="number" id="input-count" min="1" max="200" value="100">
+      </div>
+      <div class="control-row">
+        <label><span>表示順序</span></label>
+        <select id="input-random">
+          <option value="true">アトランダムに表示（直前と同じものは連続しない）</option>
+          <option value="false">番号順に順番に表示</option>
+        </select>
+      </div>
+      <div class="control-row">
+        <label>
+          <span>フェードインの速さ（秒）</span>
+          <strong id="label-fadein">1.5秒</strong>
+        </label>
+        <input type="range" id="input-fadein" min="0.2" max="5.0" step="0.1" value="1.5">
+      </div>
+      <div class="image-status" id="image-status">画像を確認中...</div>
+    </div>
+
+    <!-- 動作テスト -->
+    <div class="section">
+      <div class="section-title">3. 手動テスト（フタ開閉のシミュレーション）</div>
+      <div class="btn-group">
+        <button class="btn btn-blue" id="btn-test-open">開くテスト(表示)</button>
+        <button class="btn btn-gray" id="btn-test-close">閉じるテスト(暗転)</button>
+      </div>
+    </div>
+
+    <!-- 保存・書き出し -->
+    <div class="section" style="border-bottom:none; margin-bottom:0; padding-bottom:0;">
+      <div class="section-title">4. 設定の反映と保存</div>
+      <div class="btn-group">
+        <button class="btn btn-green" id="btn-save-local">この端末に一時保存</button>
+        <button class="btn btn-orange" id="btn-export-code">HTML貼付用コード表示</button>
+      </div>
+      <textarea id="config-export-area" readonly></textarea>
+      <div style="font-size:11px; color:#a0aec0; margin-top:6px;">
+        ※キオスク端末は再起動すると一時保存が消えることがあります。ベストな数値が決まったら「HTML貼付用コード表示」を押して、HTMLファイル冒頭の設定欄に貼り付けて保存すると確実です。
+      </div>
+    </div>
+  </div>
+
+  <!-- エラーメッセージ -->
+  <div id="error-banner"></div>
+
+  <script>
+    // =========================================================================
+    // ★★★ 初期設定エリア（ベストな数値が決まったらここを書き換えて保存） ★★★
+    // =========================================================================
+    const DEFAULT_CONFIG = {
+      imageCount: 42,        // 使用する画像の枚数（1.jpg ～ 100.jpg）
+      imageExt: ".jpg",       // 画像の拡張子（".jpg" に設定済み）
+      isRandom: true,         // true: アトランダム表示 / false: 順番に表示
+      threshold: 100,          // 明るさ判定のしきい値（5〜200）
+      fadeInSeconds: 1.5,     // フェードインにかかる時間（秒）
+      fadeOutSeconds: 0.4     // フタを閉じて暗くなる時間（秒）
+    };
+    // =========================================================================
+
+    const MAX_IMAGES = 200; // 最大設定可能枚数
+
+    // 設定値の読み込み（テスト用にブラウザ保存があれば優先、ただし拡張子はDEFAULT_CONFIGを厳守）
+    let config = { ...DEFAULT_CONFIG };
+    try {
+      const saved = localStorage.getItem("omikuji_kiosk_config_v3");
+      if (saved) {
+        config = { ...config, ...JSON.parse(saved), imageExt: DEFAULT_CONFIG.imageExt };
+      }
+    } catch (e) {}
+
+    // 内部状態
+    let isOpen = false;
+    let isManualTest = false;
+    let currentImageIndex = -1;
+    let nextImageIndex = 0;
+    let imageSources = [];
+    let closedCounter = 0;
+    let openCounter = 0;
+    let switchTimer = null;
+    let loadSessionId = 0;
+
+    // DOM要素
+    const slideImg = document.getElementById("slide-image");
+    const settingsPanel = document.getElementById("settings-panel");
+    const startupHint = document.getElementById("startup-hint");
+    const secretTrigger = document.getElementById("secret-trigger");
+    const cameraPreview = document.getElementById("camera-preview");
+    const valBrightness = document.getElementById("val-brightness");
+    const badgeState = document.getElementById("badge-state");
+    const meterFill = document.getElementById("meter-fill");
+    const meterLine = document.getElementById("meter-line");
+    const imageStatus = document.getElementById("image-status");
+    const errorBanner = document.getElementById("error-banner");
+
+    const inputThreshold = document.getElementById("input-threshold");
+    const labelThreshold = document.getElementById("label-threshold");
+    const inputCount = document.getElementById("input-count");
+    const inputRandom = document.getElementById("input-random");
+    const inputFadeIn = document.getElementById("input-fadein");
+    const labelFadeIn = document.getElementById("label-fadein");
+    const configExportArea = document.getElementById("config-export-area");
+
+    // 起動ヒントを5秒後にフェードアウト
+    setTimeout(() => {
+      startupHint.style.opacity = "0";
+    }, 5000);
+
+    // 画面スリープ防止（Wake Lock API）
+    async function requestWakeLock() {
+      try {
+        if ("wakeLock" in navigator) {
+          await navigator.wakeLock.request("screen");
+        }
+      } catch (e) {}
+    }
+    requestWakeLock();
+
+    // テスト用おみくじSVGを生成（実画像ファイルが無い時の代用）
+    function createDummyOmikujiSVG(num) {
+      const fortunes = ["大吉", "中吉", "小吉", "吉", "末吉"];
+      const colors = ["#e53e3e", "#dd6b20", "#38a169", "#3182ce", "#805ad5"];
+      const label = fortunes[(num - 1) % fortunes.length];
+      const color = colors[(num - 1) % colors.length];
+      const svg = `
+        <svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600">
+          <rect width="800" height="600" fill="#111111"/>
+          <rect x="180" y="60" width="440" height="480" rx="20" fill="#fffaf0" stroke="${color}" stroke-width="12"/>
+          <text x="400" y="140" font-size="34" font-family="sans-serif" font-weight="bold" fill="#555" text-anchor="middle">おみくじ No.${num} (テスト表示)</text>
+          <text x="400" y="330" font-size="140" font-family="sans-serif" font-weight="bold" fill="${color}" text-anchor="middle">${label}</text>
+          <text x="400" y="450" font-size="22" font-family="sans-serif" fill="#666" text-anchor="middle">「${num}${config.imageExt}」を同じフォルダに置くと差し替わります</text>
+        </svg>`;
+      return "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svg);
+    }
+
+    // 画像の読み込みチェックと配列作成
+    function loadImages() {
+      const currentSession = ++loadSessionId;
+      const count = Math.max(1, Math.min(MAX_IMAGES, parseInt(config.imageCount, 10) || 1));
+      imageSources = new Array(count);
+      let realCount = 0;
+      let checkedCount = 0;
+      let missingNums = [];
+
+      // 先に抽選番号を決めておく
+      currentImageIndex = -1;
+      chooseNextImage();
+
+      imageStatus.innerHTML = `<span style="color:#a0aec0;">画像（${count}枚）を読み込み確認中...</span>`;
+
+      for (let i = 1; i <= count; i++) {
+        const idx = i - 1;
+        const filename = `${i}${config.imageExt}`;
+        const tester = new Image();
+
+        tester.onload = () => {
+          if (currentSession !== loadSessionId) return;
+          imageSources[idx] = filename;
+          realCount++;
+          checkedCount++;
+          if (idx === nextImageIndex && !isOpen) {
+            slideImg.src = imageSources[idx];
+          }
+          updateImageStatus(checkedCount, count, realCount, missingNums);
+        };
+
+        tester.onerror = () => {
+          if (currentSession !== loadSessionId) return;
+          imageSources[idx] = createDummyOmikujiSVG(i);
+          missingNums.push(i);
+          checkedCount++;
+          if (idx === nextImageIndex && !isOpen) {
+            slideImg.src = imageSources[idx];
+          }
+          updateImageStatus(checkedCount, count, realCount, missingNums);
+        };
+
+        tester.src = filename;
+      }
+    }
+
+    function updateImageStatus(checked, total, real, missingNums) {
+      if (checked < total) {
+        imageStatus.innerHTML = `<span style="color:#a0aec0;">画像確認中... (${checked} / ${total}枚)</span>`;
+        return;
+      }
+      if (real === total) {
+        imageStatus.innerHTML = `<span style="color:#68d391;">✔ 画像 ${total}枚（.jpg）すべて正常に読み込みました。</span>`;
+      } else if (real === 0) {
+        imageStatus.innerHTML = `<span style="color:#f6e05e;">⚠ 実画像（1.jpg～${total}.jpg）が見つからないため「テスト用おみくじ画像(${total}枚)」で動作中です。</span>`;
+      } else {
+        missingNums.sort((a, b) => a - b);
+        const sample = missingNums.slice(0, 5).map(n => `${n}.jpg`).join(", ");
+        const more = missingNums.length > 5 ? ` ほか計${missingNums.length}枚` : "";
+        imageStatus.innerHTML = `<span style="color:#f6e05e;">⚠ ${total}枚中 ${real}枚を読み込み（不足: ${sample}${more} はテスト画像で補完）。</span>`;
+      }
+    }
+
+    // 次のスライド番号を選ぶ（ランダムまたは順番）
+    function chooseNextImage() {
+      const count = Math.max(1, Math.min(MAX_IMAGES, parseInt(config.imageCount, 10) || 1));
+      if (count === 1) {
+        nextImageIndex = 0;
+        return;
+      }
+      if (config.isRandom) {
+        // 直前と同じ画像が連続しないようにランダム抽選
+        let candidate;
+        do {
+          candidate = Math.floor(Math.random() * count);
+        } while (candidate === currentImageIndex);
+        nextImageIndex = candidate;
+      } else {
+        nextImageIndex = (currentImageIndex + 1) % count;
+      }
+    }
+
+    // フタが開いた（フェードイン）
+    function triggerOpen() {
+      if (isOpen) return;
+      isOpen = true;
+      clearTimeout(switchTimer);
+
+      currentImageIndex = nextImageIndex;
+      if (imageSources[currentImageIndex]) {
+        slideImg.src = imageSources[currentImageIndex];
+      }
+
+      slideImg.style.transition = `opacity ${config.fadeInSeconds}s ease-in-out`;
+      requestAnimationFrame(() => {
+        slideImg.classList.add("visible");
+      });
+
+      badgeState.textContent = "開(明るい)";
+      badgeState.className = "status-badge status-open";
+    }
+
+    // フタが閉じた（暗転＆次の画像を裏で準備）
+    function triggerClose() {
+      if (!isOpen) return;
+      isOpen = false;
+
+      slideImg.style.transition = `opacity ${config.fadeOutSeconds}s ease-out`;
+      slideImg.classList.remove("visible");
+
+      badgeState.textContent = "閉(暗い)";
+      badgeState.className = "status-badge status-closed";
+
+      // 完全に画面が暗くなってから次の画像を準備する
+      clearTimeout(switchTimer);
+      switchTimer = setTimeout(() => {
+        if (!isOpen) {
+          chooseNextImage();
+          if (imageSources[nextImageIndex]) {
+            slideImg.src = imageSources[nextImageIndex];
+          }
+        }
+      }, config.fadeOutSeconds * 1000 + 100);
+    }
+
+    // カメラ起動と明るさ計測ループ
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+          audio: false
+        });
+        cameraPreview.srcObject = stream;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = 64;
+        canvas.height = 48;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+        setInterval(() => {
+          if (cameraPreview.readyState < 2) return;
+
+          ctx.drawImage(cameraPreview, 0, 0, canvas.width, canvas.height);
+          const pixels = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+          let totalLuminance = 0;
+          const pixelCount = pixels.length / 4;
+
+          for (let i = 0; i < pixels.length; i += 4) {
+            totalLuminance += (0.299 * pixels[i] + 0.587 * pixels[i + 1] + 0.114 * pixels[i + 2]);
+          }
+          const avgBrightness = Math.round(totalLuminance / pixelCount);
+
+          // メーター更新
+          valBrightness.textContent = avgBrightness;
+          meterFill.style.width = Math.min(100, (avgBrightness / 255) * 100) + "%";
+
+          // 手動テスト中でなければ自動開閉判定
+          if (!isManualTest) {
+            const th = Number(config.threshold);
+            if (!isOpen) {
+              if (avgBrightness >= th + 2) {
+                openCounter++;
+                closedCounter = 0;
+                if (openCounter >= 2) {
+                  triggerOpen();
+                }
+              } else {
+                openCounter = 0;
+              }
+            } else {
+              if (avgBrightness <= Math.max(0, th - 2)) {
+                closedCounter++;
+                openCounter = 0;
+                if (closedCounter >= 3) {
+                  triggerClose();
+                }
+              } else {
+                closedCounter = 0;
+              }
+            }
+          }
+        }, 100);
+
+      } catch (err) {
+        errorBanner.style.display = "block";
+        errorBanner.textContent = "カメラを起動できませんでした。カメラの接続やHTTPS環境（またはカメラ権限）を確認してください。";
+      }
+    }
+
+    // 設定パネルのUI同期
+    function syncUI() {
+      inputThreshold.value = config.threshold;
+      labelThreshold.textContent = config.threshold;
+      meterLine.style.left = Math.min(100, (config.threshold / 255) * 100) + "%";
+
+      inputCount.value = config.imageCount;
+      inputRandom.value = String(config.isRandom);
+      inputFadeIn.value = config.fadeInSeconds;
+      labelFadeIn.textContent = config.fadeInSeconds + "秒";
+    }
+
+    // 設定パネルの開閉
+    function togglePanel(show) {
+      if (show) {
+        settingsPanel.classList.add("open");
+        document.body.classList.remove("kiosk-active");
+      } else {
+        settingsPanel.classList.remove("open");
+        document.body.classList.add("kiosk-active");
+        isManualTest = false;
+      }
+    }
+
+    // 右上隅を3回クリックで開く
+    let clickCount = 0;
+    let clickTimer = null;
+    secretTrigger.addEventListener("click", () => {
+      clickCount++;
+      clearTimeout(clickTimer);
+      if (clickCount >= 3) {
+        clickCount = 0;
+        togglePanel(true);
+      } else {
+        clickTimer = setTimeout(() => { clickCount = 0; }, 800);
+      }
+    });
+
+    // キーボードの「S」キーでも開閉可能
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "s" || e.key === "S") {
+        togglePanel(!settingsPanel.classList.contains("open"));
+      }
+    });
+
+    document.getElementById("btn-close-panel").addEventListener("click", () => togglePanel(false));
+
+    // スライダー等の変更イベント
+    inputThreshold.addEventListener("input", (e) => {
+      config.threshold = Number(e.target.value);
+      syncUI();
+    });
+
+    inputCount.addEventListener("change", (e) => {
+      config.imageCount = Math.max(1, Math.min(MAX_IMAGES, Number(e.target.value) || 1));
+      syncUI();
+      loadImages();
+    });
+
+    inputRandom.addEventListener("change", (e) => {
+      config.isRandom = (e.target.value === "true");
+    });
+
+    inputFadeIn.addEventListener("input", (e) => {
+      config.fadeInSeconds = Number(e.target.value);
+      syncUI();
+    });
+
+    // 手動テストボタン
+    document.getElementById("btn-test-open").addEventListener("click", () => {
+      isManualTest = true;
+      isOpen = false;
+      chooseNextImage();
+      triggerOpen();
+    });
+
+    document.getElementById("btn-test-close").addEventListener("click", () => {
+      isManualTest = true;
+      triggerClose();
+      setTimeout(() => { isManualTest = false; }, 1500);
+    });
+
+    // 一時保存ボタン
+    document.getElementById("btn-save-local").addEventListener("click", () => {
+      try {
+        localStorage.setItem("omikuji_kiosk_config_v3", JSON.stringify(config));
+        alert("現在のブラウザに設定を一時保存しました！");
+      } catch (e) {
+        alert("保存できませんでした。");
+      }
+    });
+
+    // HTML貼付用コード表示ボタン
+    document.getElementById("btn-export-code").addEventListener("click", () => {
+      const code = `    const DEFAULT_CONFIG = {\n` +
+        `      imageCount: ${config.imageCount},\n` +
+        `      imageExt: "${config.imageExt}",\n` +
+        `      isRandom: ${config.isRandom},\n` +
+        `      threshold: ${config.threshold},\n` +
+        `      fadeInSeconds: ${config.fadeInSeconds},\n` +
+        `      fadeOutSeconds: ${config.fadeOutSeconds}\n` +
+        `    };`;
+      configExportArea.style.display = "block";
+      configExportArea.value = code;
+      configExportArea.select();
+    });
+
+    // 初期化実行
+    syncUI();
+    loadImages();
+    startCamera();
+  </script>
+</body>
+</html>
