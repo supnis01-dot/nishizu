@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>宝箱スライド＆開閉カウント</title>
+<style>
+  * {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+    user-select: none;
+  }
+
+  html, body {
+    width: 100%;
+    height: 100%;
+    background: #000000;
+    color: #ffffff;
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+    overflow: hidden;
+  }
+
+  body.kiosk-active {
+    cursor: none;
+  }
+
+  #stage {
+    position: fixed;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: #000000;
+  }
+
+  #slide-image {
+    max-width: 100%;
+    max-height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity 1.5s ease-in-out;
+    pointer-events: none;
+  }
+
+  #slide-image.visible {
+    opacity: 1;
+  }
+
+  #hint {
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    background: rgba(30, 30, 30, 0.85);
+    color: #ddd;
+    padding: 8px 12px;
+    border-radius: 6px;
+    font-size: 12px;
+    z-index: 20;
+    pointer-events: none;
+    transition: opacity 1s ease;
+  }
+
+  #secret-trigger {
+    position: fixed;
+    top: 0;
+    right: 0;
+    width: 120px;
+    height: 120px;
+    z-index: 30;
+    background: transparent;
+  }
+
+  #panel {
+    display: none;
+    position: fixed;
+    top: 14px;
+    right: 14px;
+    width: 380px;
+    max-height: calc(100vh - 28px);
+    overflow-y: auto;
+    background: rgba(20, 24, 32, 0.96);
+    border: 1px solid #4a5568;
+    border-radius: 10px;
+    padding: 16px;
+    z-index: 50;
+    cursor: auto;
+    font-size: 13px;
+  }
+
+  #panel.open {
+    display: block;
+  }
+
+  .panel-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-bottom: 10px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid #334155;
+  }
+
+  .panel-top h2 {
+    font-size: 15px;
+    color: #93c5fd;
+  }
+
+  .btn {
+    border: none;
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 12px;
+    font-weight: bold;
+    color: #ffffff;
+    cursor: pointer;
+  }
+
+  .btn-close { background: #dc2626; }
+  .btn-blue { background: #2563eb; }
+  .btn-gray { background: #475569; }
+  .btn-purple { background: #7c3aed; }
+  .btn-red { background: #b91c1c; }
+
+  .block {
+    margin-bottom: 14px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid #263042;
+  }
+
+  .block:last-child {
+    border-bottom: none;
+    margin-bottom: 0;
+    padding-bottom: 0;
+  }
+
+  .block-title {
+    font-weight: bold;
+    color: #cbd5e1;
+    margin-bottom: 8px;
+  }
+
+  .cam-row {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-bottom: 10px;
+  }
+
+  #cam-video {
+    width: 104px;
+    height: 78px;
+    background: #000;
+    border: 1px solid #475569;
+    border-radius: 6px;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+
+  .bright-val {
+    font-size: 20px;
+    font-weight: bold;
+    color: #fde047;
+  }
+
+  .state-tag {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 2px 7px;
+    border-radius: 4px;
+    font-size: 11px;
+    font-weight: bold;
+  }
+
+  .state-open { background: #16a34a; color: #fff; }
+  .state-closed { background: #475569; color: #e2e8f0; }
+
+  label {
+    display: flex;
+    justify-content: space-between;
+    margin-bottom: 4px;
+    color: #e2e8f0;
+  }
+
+  input[type="range"] {
+    width: 100%;
+    cursor: pointer;
+  }
+
+  input[type="number"] {
+    width: 100%;
+    padding: 6px 8px;
+    border-radius: 6px;
+    border: 1px solid #475569;
+    background: #0f172a;
+    color: #fff;
+    font-size: 13px;
+    margin-bottom: 8px;
+  }
+
+  .today-box {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    background: #0f172a;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 8px 10px;
+    margin-bottom: 8px;
+  }
+
+  .today-num {
+    font-size: 18px;
+    font-weight: bold;
+    color: #4ade80;
+  }
+
+  .table-wrap {
+    max-height: 150px;
+    overflow-y: auto;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    background: #0b101b;
+    margin-bottom: 8px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 12px;
+  }
+
+  th, td {
+    padding: 6px 8px;
+    border-bottom: 1px solid #1e293b;
+    text-align: left;
+  }
+
+  th {
+    position: sticky;
+    top: 0;
+    background: #1e293b;
+  }
+
+  td.num, th.num {
+    text-align: right;
+  }
+
+  .btn-row {
+    display: flex;
+    gap: 8px;
+  }
+
+  .btn-row .btn {
+    flex: 1;
+  }
+
+  .note {
+    font-size: 11px;
+    color: #94a3b8;
+    line-height: 1.45;
+  }
+
+  #error-msg {
+    display: none;
+    position: fixed;
+    bottom: 14px;
+    left: 50%;
+    transform: translateX(-50%);
+    background: #dc2626;
+    color: #fff;
+    padding: 8px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    z-index: 100;
+  }
+</style>
+</head>
+<body class="kiosk-active">
+
+  <div id="stage">
+    <img id="slide-image" src="" alt="スライド画像">
+  </div>
+
+  <div id="hint">右上3回クリック または「S」キーで設定・記録を開きます</div>
+  <div id="secret-trigger"></div>
+
+  <div id="panel">
+    <div class="panel-top">
+      <h2>設定・日別開閉記録</h2>
+      <button class="btn btn-close" id="btn-close">閉じる</button>
+    </div>
+
+    <div class="block">
+      <div class="block-title">1. フロントカメラ明るさ判定</div>
+      <div class="cam-row">
+        <video id="cam-video" autoplay playsinline muted></video>
+        <div>
+          <div>
+            明るさ: <span class="bright-val" id="bright-val">0</span>
+            <span class="state-tag state-closed" id="state-tag">閉（暗）</span>
+          </div>
+          <div class="note" style="margin-top:4px;">しきい値以上で「開（明）」と判定</div>
+        </div>
+      </div>
+      <label>
+        <span>明るさしきい値</span>
+        <strong id="th-label">100</strong>
+      </label>
+      <input type="range" id="th-input" min="5" max="200" value="100">
+    </div>
+
+    <div class="block">
+      <div class="block-title">2. 日別の開閉回数記録</div>
+      <div class="today-box">
+        <div>
+          <div class="note" id="today-label">今日</div>
+          <div>本日の開閉回数</div>
+        </div>
+        <div class="today-num"><span id="today-count">0</span> 回</div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>日付</th>
+              <th class="num">回数</th>
+              <th>最終時刻</th>
+            </tr>
+          </thead>
+          <tbody id="log-tbody">
+            <tr><td colspan="3" style="text-align:center; color:#94a3b8;">記録なし</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-purple" id="btn-copy">記録をコピー</button>
+        <button class="btn btn-red" id="btn-reset">記録リセット</button>
+      </div>
+    </div>
+
+    <div class="block">
+      <div class="block-title">3. 画像枚数・手動テスト</div>
+      <label><span>画像枚数（1.jpg ～ N.jpg）</span></label>
+      <input type="number" id="count-input" min="1" max="200" value="42">
+      <div class="btn-row">
+        <button class="btn btn-blue" id="btn-test-open">開くテスト</button>
+        <button class="btn btn-gray" id="btn-test-close">閉じるテスト</button>
+      </div>
+      <p class="note" style="margin-top:8px;">
+        ※同じフォルダに 1.jpg, 2.jpg ... と連番で置いてください。手動テストは開閉回数に数えません。
+      </p>
+    </div>
+  </div>
+
+  <div id="error-msg"></div>
+
+  <script>
+    // 必要に応じて画像枚数・しきい値・フェード秒数を変更してください
+    const SETTINGS = {
+      imageCount: 42,
+      imageExt: ".jpg",
+      threshold: 100,
+      fadeInSec: 1.5,
+      fadeOutSec: 0.4
+    };
+
+    const LOG_KEY = "box_daily_open_counts_v1";
+
+    let isOpen = false;
+    let currentIdx = -1;
+    let nextIdx = 0;
+    let brightStreak = 0;
+    let darkStreak = 0;
+    let closeTimer = null;
+
+    const slideImg = document.getElementById("slide-image");
+    const hint = document.getElementById("hint");
+    const secretTrigger = document.getElementById("secret-trigger");
+    const panel = document.getElementById("panel");
+    const camVideo = document.getElementById("cam-video");
+    const brightVal = document.getElementById("bright-val");
+    const stateTag = document.getElementById("state-tag");
+    const thInput = document.getElementById("th-input");
+    const thLabel = document.getElementById("th-label");
+    const countInput = document.getElementById("count-input");
+    const todayLabel = document.getElementById("today-label");
+    const todayCountEl = document.getElementById("today-count");
+    const logTbody = document.getElementById("log-tbody");
+    const errorMsg = document.getElementById("error-msg");
+
+    function getDateKey(d = new Date()) {
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    function getTimeStr(d = new Date()) {
+      const h = String(d.getHours()).padStart(2, "0");
+      const m = String(d.getMinutes()).padStart(2, "0");
+      const s = String(d.getSeconds()).padStart(2, "0");
+      return `${h}:${m}:${s}`;
+    }
+
+    function readLogs() {
+      try {
+        const data = JSON.parse(localStorage.getItem(LOG_KEY) || "{}");
+        return data && typeof data === "object" ? data : {};
+      } catch (e) {
+        return {};
+      }
+    }
+
+    function writeLogs(data) {
+      try {
+        localStorage.setItem(LOG_KEY, JSON.stringify(data));
+      } catch (e) {}
+    }
+
+    function addOpenCount() {
+      const now = new Date();
+      const key = getDateKey(now);
+      const time = getTimeStr(now);
+      const logs = readLogs();
+      if (!logs[key]) {
+        logs[key] = { count: 0, lastTime: "" };
+      }
+      logs[key].count += 1;
+      logs[key].lastTime = time;
+      writeLogs(logs);
+      renderLogs();
+    }
+
+    function renderLogs() {
+      const todayKey = getDateKey();
+      const logs = readLogs();
+      todayLabel.textContent = `日付: ${todayKey}`;
+      todayCountEl.textContent = logs[todayKey] ? logs[todayKey].count : 0;
+
+      const keys = Object.keys(logs).sort((a, b) => b.localeCompare(a));
+      if (keys.length === 0) {
+        logTbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:#94a3b8;">記録なし</td></tr>`;
+        return;
+      }
+
+      logTbody.innerHTML = keys.map(k => `
+        <tr>
+          <td>${k}</td>
+          <td class="num">${logs[k].count} 回</td>
+          <td>${logs[k].lastTime || "-"}</td>
+        </tr>
+      `).join("");
+    }
+
+    function pickNextSlide() {
+      const total = Math.max(1, Number(SETTINGS.imageCount) || 1);
+      if (total === 1) {
+        nextIdx = 0;
+        return;
+      }
+      let picked;
+      do {
+        picked = Math.floor(Math.random() * total);
+      } while (picked === currentIdx);
+      nextIdx = picked;
+    }
+
+    function setSlideSrc(idx) {
+      const num = idx + 1;
+      slideImg.src = `${num}${SETTINGS.imageExt}`;
+    }
+
+    function openBox(shouldCount) {
+      if (isOpen) return;
+      isOpen = true;
+      clearTimeout(closeTimer);
+
+      if (shouldCount) {
+        addOpenCount();
+      }
+
+      currentIdx = nextIdx;
+      setSlideSrc(currentIdx);
+      slideImg.style.transition = `opacity ${SETTINGS.fadeInSec}s ease-in-out`;
+      requestAnimationFrame(() => {
+        slideImg.classList.add("visible");
+      });
+
+      stateTag.textContent = "開（明）";
+      stateTag.className = "state-tag state-open";
+    }
+
+    function closeBox() {
+      if (!isOpen) return;
+      isOpen = false;
+
+      slideImg.style.transition = `opacity ${SETTINGS.fadeOutSec}s ease-out`;
+      slideImg.classList.remove("visible");
+
+      stateTag.textContent = "閉（暗）";
+      stateTag.className = "state-tag state-closed";
+
+      clearTimeout(closeTimer);
+      closeTimer = setTimeout(() => {
+        if (!isOpen) {
+          pickNextSlide();
+          setSlideSrc(nextIdx);
+        }
+      }, SETTINGS.fadeOutSec * 1000 + 100);
+    }
+
+    async function initCamera() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        errorMsg.style.display = "block";
+        errorMsg.textContent = "この環境ではカメラAPIが使えません（HTTPS接続か対応ブラウザを確認してください）。";
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: "user", width: { ideal: 320 }, height: { ideal: 240 } },
+          audio: false
+        });
+        camVideo.srcObject = stream;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = 64;
+        canvas.height = 48;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+        setInterval(() => {
+          if (camVideo.readyState < 2) return;
+          ctx.drawImage(camVideo, 0, 0, canvas.width, canvas.height);
+          const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+
+          let sum = 0;
+          for (let i = 0; i < data.length; i += 4) {
+            sum += 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+          }
+          const avg = Math.round(sum / (data.length / 4));
+          brightVal.textContent = avg;
+
+          const th = Number(SETTINGS.threshold);
+          if (!isOpen) {
+            if (avg >= th + 2) {
+              brightStreak++;
+              darkStreak = 0;
+              if (brightStreak >= 2) {
+                openBox(true);
+              }
+            } else {
+              brightStreak = 0;
+            }
+          } else {
+            if (avg <= Math.max(0, th - 2)) {
+              darkStreak++;
+              brightStreak = 0;
+              if (darkStreak >= 3) {
+                closeBox();
+              }
+            } else {
+              darkStreak = 0;
+            }
+          }
+        }, 100);
+      } catch (err) {
+        errorMsg.style.display = "block";
+        errorMsg.textContent = "カメラの起動に失敗しました。カメラの許可設定を確認してください。";
+      }
+    }
+
+    function setPanelVisible(show) {
+      if (show) {
+        renderLogs();
+        panel.classList.add("open");
+        document.body.classList.remove("kiosk-active");
+      } else {
+        panel.classList.remove("open");
+        document.body.classList.add("kiosk-active");
+      }
+    }
+
+    let taps = 0;
+    let tapTimer = null;
+    secretTrigger.addEventListener("click", () => {
+      taps++;
+      clearTimeout(tapTimer);
+      if (taps >= 3) {
+        taps = 0;
+        setPanelVisible(true);
+      } else {
+        tapTimer = setTimeout(() => { taps = 0; }, 800);
+      }
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "s" || e.key === "S") {
+        setPanelVisible(!panel.classList.contains("open"));
+      }
+    });
+
+    document.getElementById("btn-close").addEventListener("click", () => setPanelVisible(false));
+
+    thInput.value = SETTINGS.threshold;
+    thLabel.textContent = SETTINGS.threshold;
+    thInput.addEventListener("input", (e) => {
+      SETTINGS.threshold = Number(e.target.value);
+      thLabel.textContent = SETTINGS.threshold;
+    });
+
+    countInput.value = SETTINGS.imageCount;
+    countInput.addEventListener("change", (e) => {
+      SETTINGS.imageCount = Math.max(1, Math.min(200, Number(e.target.value) || 1));
+      countInput.value = SETTINGS.imageCount;
+      pickNextSlide();
+      if (!isOpen) {
+        setSlideSrc(nextIdx);
+      }
+    });
+
+    document.getElementById("btn-test-open").addEventListener("click", () => {
+      isOpen = false;
+      pickNextSlide();
+      openBox(false);
+    });
+
+    document.getElementById("btn-test-close").addEventListener("click", () => {
+      isOpen = true;
+      closeBox();
+    });
+
+    document.getElementById("btn-copy").addEventListener("click", async () => {
+      const logs = readLogs();
+      const keys = Object.keys(logs).sort((a, b) => a.localeCompare(b));
+      if (keys.length === 0) {
+        alert("コピーできる記録がありません。");
+        return;
+      }
+      const lines = ["日付\t開閉回数\t最終開閉時刻"];
+      for (const k of keys) {
+        lines.push(`${k}\t${logs[k].count}\t${logs[k].lastTime || "-"}`);
+      }
+      const text = lines.join("\n");
+      try {
+        await navigator.clipboard.writeText(text);
+        alert("日別の開閉記録をコピーしました。");
+      } catch (e) {
+        prompt("以下をコピーしてください：", text);
+      }
+    });
+
+    document.getElementById("btn-reset").addEventListener("click", () => {
+      if (!confirm("日別の開閉記録をすべて消去しますか？")) return;
+      localStorage.removeItem(LOG_KEY);
+      renderLogs();
+    });
+
+    setTimeout(() => {
+      hint.style.opacity = "0";
+    }, 5000);
+
+    renderLogs();
+    pickNextSlide();
+    setSlideSrc(nextIdx);
+    initCamera();
+  </script>
+</body>
+</html>
