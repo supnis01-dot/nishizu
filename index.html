@@ -1,0 +1,688 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>宝箱スライド投影システム</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+  html, body {
+    width: 100%; height: 100%;
+    background-color: #000;
+    color: #fff;
+    font-family: "Hiragino Kaku Gothic ProN", "Meiryo", sans-serif;
+    overflow: hidden;
+  }
+
+  /* 待機画面・スライド画面（フェードイン 1.0s / フェードアウト 0.6s） */
+  #stage {
+    position: relative;
+    width: 100vw; height: 100vh;
+    display: flex; align-items: center; justify-content: center;
+    background: #000;
+  }
+  #slide-img {
+    position: absolute;
+    inset: 0;
+    width: 100%; height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    transition: opacity 0.6s ease;
+    pointer-events: none;
+  }
+  #slide-img.visible {
+    opacity: 1;
+    transition: opacity 1.0s ease;
+  }
+  #standby-msg {
+    color: #222;
+    font-size: 14px;
+    letter-spacing: 0.1em;
+    text-align: center;
+    opacity: 1;
+    transition: opacity 1.0s ease;
+  }
+  #standby-msg.hidden {
+    opacity: 0;
+    transition: opacity 0.6s ease;
+  }
+
+  /* 右上隠しトリガー（3回タップ） */
+  #secret-trigger {
+    position: fixed;
+    top: 0; right: 0;
+    width: 96px; height: 96px;
+    z-index: 900;
+    background: transparent;
+  }
+
+  /* 設定モーダル */
+  #settings-modal {
+    display: none;
+    position: fixed; inset: 0;
+    background: rgba(0, 0, 0, 0.9);
+    z-index: 1000;
+    overflow-y: auto;
+    padding: 20px;
+  }
+  .panel {
+    max-width: 700px;
+    margin: 0 auto;
+    background: #1e1e1e;
+    border: 1px solid #444;
+    border-radius: 12px;
+    padding: 20px;
+    color: #f0f0f0;
+  }
+  .panel h2 {
+    font-size: 20px;
+    margin-bottom: 14px;
+    border-bottom: 1px solid #444;
+    padding-bottom: 10px;
+    display: flex; justify-content: space-between; align-items: center;
+    gap: 10px;
+  }
+  .section {
+    background: #2a2a2a;
+    border-radius: 8px;
+    padding: 14px;
+    margin-bottom: 14px;
+  }
+  .section h3 {
+    font-size: 15px;
+    color: #8ab4f8;
+    margin-bottom: 12px;
+  }
+  .row {
+    display: flex; flex-wrap: wrap; gap: 12px; align-items: center;
+    margin-bottom: 12px;
+  }
+  .row:last-child { margin-bottom: 0; }
+  label { font-size: 15px; display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  select {
+    background: #121212;
+    color: #fff;
+    border: 1px solid #666;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 15px;
+    min-height: 44px;
+  }
+
+  /* 指で押しやすい大きな上下ステッパー */
+  .stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #121212;
+    border: 1px solid #666;
+    border-radius: 8px;
+    padding: 4px 6px;
+  }
+  .stepper-val {
+    min-width: 52px;
+    text-align: center;
+    font-size: 17px;
+    font-weight: bold;
+    color: #fff;
+  }
+  .step-btn {
+    width: 44px;
+    height: 44px;
+    font-size: 18px;
+    line-height: 1;
+    padding: 0;
+    border-radius: 8px;
+    background: #3c4043;
+    border: 1px solid #777;
+    color: #fff;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .step-btn:active {
+    background: #1a73e8;
+  }
+
+  button.action-btn {
+    background: #3c4043;
+    color: #fff;
+    border: 1px solid #666;
+    border-radius: 8px;
+    padding: 10px 16px;
+    min-height: 44px;
+    font-size: 14px;
+    cursor: pointer;
+  }
+  button.primary { background: #1a73e8; border-color: #1a73e8; font-weight: bold; }
+  button.danger { background: #b3261e; border-color: #b3261e; }
+
+  .status-box {
+    font-size: 14px;
+    background: #121212;
+    padding: 10px 12px;
+    border-radius: 8px;
+    line-height: 1.6;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 10px;
+    font-size: 14px;
+  }
+  th, td {
+    border: 1px solid #444;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  th { background: #333; }
+  video, canvas { display: none; }
+</style>
+</head>
+<body>
+
+<div id="stage">
+  <div id="standby-msg">待機中</div>
+  <img id="slide-img" alt="スライド">
+</div>
+
+<div id="secret-trigger"></div>
+
+<div id="settings-modal">
+  <div class="panel">
+    <h2>
+      <span>設定・日別開閉記録</span>
+      <button class="action-btn primary" onclick="closeSettings()">閉じる（計測再開）</button>
+    </h2>
+
+    <!-- 1. 学校・実験モード設定 -->
+    <div class="section">
+      <h3>1. 学校・実験モードの切り替え</h3>
+      <div class="row">
+        <label>学校名：
+          <select id="cfg-school" onchange="saveConfig()">
+            <option value="西津小">西津小</option>
+            <option value="小浜中">小浜中</option>
+          </select>
+        </label>
+        <label>実験モード：
+          <select id="cfg-mode" onchange="saveConfig()">
+            <option value="宝箱あり">宝箱あり（明るさ検知）</option>
+            <option value="宝箱なし">宝箱なし（立ち止まり検知）</option>
+          </select>
+        </label>
+      </div>
+      <div class="row">
+        <label>スライド総枚数：
+          <span class="stepper">
+            <button type="button" class="step-btn" onclick="adjustValue('totalSlides', -1, 1, 200)">▼</button>
+            <span class="stepper-val" id="val-totalSlides">2</span>
+            <button type="button" class="step-btn" onclick="adjustValue('totalSlides', 1, 1, 200)">▲</button>
+          </span>
+          <span>枚</span>
+        </label>
+
+        <label>【宝箱なし】表示時間：
+          <span class="stepper">
+            <button type="button" class="step-btn" onclick="adjustValue('displaySeconds', -1, 2, 60)">▼</button>
+            <span class="stepper-val" id="val-displaySeconds">10</span>
+            <button type="button" class="step-btn" onclick="adjustValue('displaySeconds', 1, 2, 60)">▲</button>
+          </span>
+          <span>秒</span>
+        </label>
+      </div>
+    </div>
+
+    <!-- 2. センサー設定・カメラ状態 -->
+    <div class="section">
+      <h3>2. センサー設定・カメラ状態</h3>
+      <div class="row">
+        <label>【宝箱あり】明るさ閾値：
+          <span class="stepper">
+            <button type="button" class="step-btn" onclick="adjustValue('brightThreshold', -2, 5, 240)">▼</button>
+            <span class="stepper-val" id="val-brightThreshold">45</span>
+            <button type="button" class="step-btn" onclick="adjustValue('brightThreshold', 2, 5, 240)">▲</button>
+          </span>
+        </label>
+
+        <label>【宝箱なし】反応感度(最小1%)：
+          <span class="stepper">
+            <button type="button" class="step-btn" onclick="adjustValue('faceSizePercent', -1, 1, 50)">▼</button>
+            <span class="stepper-val" id="val-faceSizePercent">3</span>
+            <button type="button" class="step-btn" onclick="adjustValue('faceSizePercent', 1, 1, 50)">▲</button>
+          </span>
+          <span>%</span>
+        </label>
+      </div>
+      <div class="status-box" id="sensor-status">カメラ起動中...</div>
+    </div>
+
+    <!-- 3. 日別開閉記録（本体保存） -->
+    <div class="section">
+      <h3>3. 日別開閉記録（電源を切っても保持）</h3>
+      <div class="row">
+        <button type="button" class="action-btn" onclick="copyDailyLog()">記録をコピー</button>
+        <button type="button" class="action-btn danger" onclick="resetDailyLog()">記録をリセット</button>
+        <span id="copy-msg" style="font-size:13px; color:#81c995;"></span>
+      </div>
+      <table>
+        <thead>
+          <tr><th>日付</th><th>宝箱あり</th><th>宝箱なし</th><th>合計</th></tr>
+        </thead>
+        <tbody id="daily-tbody"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<video id="cam" autoplay playsinline muted></video>
+<canvas id="canvas" width="160" height="120"></canvas>
+
+<script>
+// ====== Googleフォーム自動送信設定 ======
+const FORM_ACTION_URL = "https://docs.google.com/forms/d/e/1FAIpQLSekl1gKPZq9iQ2LolWLUHV_yvXIwx37_fjlyUVvGynqU14puA/formResponse";
+const ENTRY_SCHOOL = "entry.276807296";
+const ENTRY_MODE   = "entry.1893772521";
+const ENTRY_SLIDE  = "entry.235080486";
+
+// ====== 設定・保存データキー ======
+const CONFIG_KEY = "treasure_box_config_v5";
+const DAILY_KEY  = "treasure_box_daily_v2";
+
+let config = {
+  school: "西津小",
+  mode: "宝箱あり",
+  totalSlides: 2,
+  displaySeconds: 10,
+  brightThreshold: 45,
+  faceSizePercent: 3
+};
+
+let dailyLogs = {};
+
+// ====== 状態管理 ======
+let isSettingsOpen = false;
+let isSlideShowing = false;
+let isCooldown = false;
+let lastSlideNum = 0;
+let boxStateOpen = false;
+let darkConfirmFrames = 0;
+let brightConfirmFrames = 0;
+let stayFrames = 0;
+let hideTimer = null;
+let fadeOutTimer = null;
+let prevFrameData = null;
+
+// FaceDetector（対応ブラウザ用）
+let faceDetector = null;
+if ("FaceDetector" in window) {
+  try {
+    faceDetector = new FaceDetector({ fastMode: true, maxDetectedFaces: 3 });
+  } catch (e) {
+    faceDetector = null;
+  }
+}
+
+// ====== 初期化・ステッパー操作 ======
+function loadStorage() {
+  try {
+    const savedCfg = JSON.parse(localStorage.getItem(CONFIG_KEY));
+    if (savedCfg) config = { ...config, ...savedCfg };
+  } catch (e) {}
+  try {
+    const savedDaily = JSON.parse(localStorage.getItem(DAILY_KEY));
+    if (savedDaily) dailyLogs = savedDaily;
+  } catch (e) {}
+
+  syncUI();
+}
+
+function syncUI() {
+  document.getElementById("cfg-school").value = config.school;
+  document.getElementById("cfg-mode").value = config.mode;
+  document.getElementById("val-totalSlides").textContent = config.totalSlides;
+  document.getElementById("val-displaySeconds").textContent = config.displaySeconds;
+  document.getElementById("val-brightThreshold").textContent = config.brightThreshold;
+  document.getElementById("val-faceSizePercent").textContent = config.faceSizePercent;
+}
+
+function adjustValue(key, delta, minVal, maxVal) {
+  const next = Math.min(maxVal, Math.max(minVal, (Number(config[key]) || minVal) + delta));
+  config[key] = next;
+  syncUI();
+  saveConfig();
+}
+
+function saveConfig() {
+  config.school = document.getElementById("cfg-school").value;
+  config.mode = document.getElementById("cfg-mode").value;
+  localStorage.setItem(CONFIG_KEY, JSON.stringify(config));
+  resetRuntimeState();
+}
+
+function resetRuntimeState() {
+  clearTimeout(hideTimer);
+  clearTimeout(fadeOutTimer);
+  isSlideShowing = false;
+  isCooldown = false;
+  boxStateOpen = false;
+  darkConfirmFrames = 0;
+  brightConfirmFrames = 0;
+  stayFrames = 0;
+  hideSlideImmediate();
+}
+
+// ====== 右上3回タップで設定を開く ======
+let tapCount = 0;
+let tapTimer = null;
+document.getElementById("secret-trigger").addEventListener("click", () => {
+  tapCount++;
+  clearTimeout(tapTimer);
+  if (tapCount >= 3) {
+    tapCount = 0;
+    openSettings();
+  } else {
+    tapTimer = setTimeout(() => { tapCount = 0; }, 1200);
+  }
+});
+
+function openSettings() {
+  isSettingsOpen = true;
+  resetRuntimeState();
+  renderDailyTable();
+  document.getElementById("settings-modal").style.display = "block";
+}
+
+function closeSettings() {
+  saveConfig();
+  isSettingsOpen = false;
+  document.getElementById("settings-modal").style.display = "none";
+}
+
+// ====== スライド表示・フェード表示・フェード非表示 ======
+function pickRandomSlide() {
+  const total = config.totalSlides;
+  if (total <= 1) return 1;
+  let next = Math.floor(Math.random() * total) + 1;
+  if (next === lastSlideNum) {
+    next = (next % total) + 1;
+  }
+  lastSlideNum = next;
+  return next;
+}
+
+function showSlideImage(slideNum) {
+  clearTimeout(fadeOutTimer);
+  const img = document.getElementById("slide-img");
+  const msg = document.getElementById("standby-msg");
+
+  const newImg = new Image();
+  newImg.onload = () => {
+    img.src = newImg.src;
+    requestAnimationFrame(() => {
+      img.classList.add("visible");
+      msg.classList.add("hidden");
+    });
+  };
+  newImg.src = `${slideNum}.jpg?t=${Date.now()}`;
+}
+
+function forceHideSlide() {
+  clearTimeout(fadeOutTimer);
+  const img = document.getElementById("slide-img");
+  const msg = document.getElementById("standby-msg");
+
+  img.classList.remove("visible");
+  msg.classList.remove("hidden");
+  fadeOutTimer = setTimeout(() => {
+    if (!img.classList.contains("visible")) {
+      img.removeAttribute("src");
+    }
+  }, 650);
+}
+
+function hideSlideImmediate() {
+  clearTimeout(fadeOutTimer);
+  const img = document.getElementById("slide-img");
+  const msg = document.getElementById("standby-msg");
+  img.style.transition = "none";
+  msg.style.transition = "none";
+  img.classList.remove("visible");
+  msg.classList.remove("hidden");
+  img.removeAttribute("src");
+  void img.offsetWidth;
+  img.style.transition = "";
+  msg.style.transition = "";
+}
+
+function triggerSlide(modeLabel) {
+  if (isSlideShowing || isCooldown || isSettingsOpen) return;
+  isSlideShowing = true;
+
+  const slideNum = pickRandomSlide();
+  showSlideImage(slideNum);
+
+  // 1. 本体localStorageに日別記録
+  recordDailyLocal(modeLabel);
+
+  // 2. Googleフォーム経由でスプレッドシートへ自動送信
+  sendToGoogleForm(config.school, modeLabel, slideNum);
+
+  // 【宝箱なし】モードの場合は指定秒数後にフェードアウトしてクールダウン
+  if (modeLabel === "宝箱なし") {
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      forceHideSlide();
+      isSlideShowing = false;
+      isCooldown = true;
+      stayFrames = 0;
+      setTimeout(() => { isCooldown = false; }, 2000);
+    }, config.displaySeconds * 1000);
+  }
+}
+
+// ====== 日別記録（localStorage） ======
+function getTodayKey() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
+
+function recordDailyLocal(modeLabel) {
+  const today = getTodayKey();
+  if (!dailyLogs[today]) dailyLogs[today] = { box: 0, open: 0 };
+  if (modeLabel === "宝箱あり") dailyLogs[today].box++;
+  else dailyLogs[today].open++;
+  localStorage.setItem(DAILY_KEY, JSON.stringify(dailyLogs));
+}
+
+function renderDailyTable() {
+  const tbody = document.getElementById("daily-tbody");
+  tbody.innerHTML = "";
+  const dates = Object.keys(dailyLogs).sort();
+  if (dates.length === 0) {
+    tbody.innerHTML = `<tr><td colspan="4">記録はまだありません</td></tr>`;
+    return;
+  }
+  dates.forEach(date => {
+    const row = dailyLogs[date];
+    const boxCnt = row.box || 0;
+    const openCnt = row.open || 0;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `<td>${date}</td><td>${boxCnt}</td><td>${openCnt}</td><td>${boxCnt + openCnt}</td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+function copyDailyLog() {
+  const dates = Object.keys(dailyLogs).sort();
+  const lines = ["日付\t学校名\t宝箱あり\t宝箱なし\t合計"];
+  dates.forEach(d => {
+    const b = dailyLogs[d].box || 0;
+    const o = dailyLogs[d].open || 0;
+    lines.push(`${d}\t${config.school}\t${b}\t${o}\t${b + o}`);
+  });
+  navigator.clipboard.writeText(lines.join("\n")).then(() => {
+    const el = document.getElementById("copy-msg");
+    el.textContent = "コピーしました！";
+    setTimeout(() => { el.textContent = ""; }, 2500);
+  });
+}
+
+function resetDailyLog() {
+  if (!confirm("本体に保存されている日別記録をすべて消去しますか？（スプレッドシートのデータは消えません）")) return;
+  dailyLogs = {};
+  localStorage.removeItem(DAILY_KEY);
+  renderDailyTable();
+}
+
+// ====== Googleフォーム自動送信 ======
+function sendToGoogleForm(school, mode, slideNum) {
+  const formData = new FormData();
+  formData.append(ENTRY_SCHOOL, school);
+  formData.append(ENTRY_MODE, mode);
+  formData.append(ENTRY_SLIDE, String(slideNum));
+
+  fetch(FORM_ACTION_URL, {
+    method: "POST",
+    mode: "no-cors",
+    body: formData
+  }).catch(() => {});
+}
+
+// ====== カメラ起動・検知ループ ======
+const video = document.getElementById("cam");
+const canvas = document.getElementById("canvas");
+const ctx = canvas.getContext("2d", { willReadFrequently: true });
+
+async function startCamera() {
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: 320, height: 240 },
+      audio: false
+    });
+    video.srcObject = stream;
+    await video.play();
+    requestAnimationFrame(processLoop);
+  } catch (err) {
+    document.getElementById("sensor-status").textContent = "カメラを起動できませんでした: " + err.message;
+  }
+}
+
+let lastCheckTime = 0;
+async function processLoop(timestamp) {
+  requestAnimationFrame(processLoop);
+  if (timestamp - lastCheckTime < 150) return;
+  lastCheckTime = timestamp;
+
+  if (video.readyState < 2) return;
+
+  const w = canvas.width;
+  const h = canvas.height;
+  ctx.drawImage(video, 0, 0, w, h);
+  const frame = ctx.getImageData(0, 0, w, h).data;
+
+  // 平均明るさ計算
+  let sumBright = 0;
+  for (let i = 0; i < frame.length; i += 4) {
+    sumBright += (frame[i] * 0.299 + frame[i + 1] * 0.587 + frame[i + 2] * 0.114);
+  }
+  const avgBright = Math.round(sumBright / (w * h));
+
+  // --- モードA：宝箱あり（明るさ検知・確実消灯強化） ---
+  if (config.mode === "宝箱あり") {
+    const closeThreshold = Math.max(1, config.brightThreshold - 4);
+    const isBright = avgBright >= config.brightThreshold;
+    const isDark = avgBright < closeThreshold;
+
+    updateStatus(`【宝箱あり】明るさ: ${avgBright}（開閾値: ${config.brightThreshold} / 閉閾値: ${closeThreshold}） / 状態: ${boxStateOpen ? "開" : "閉"}`);
+
+    if (!isSettingsOpen) {
+      if (isBright) {
+        darkConfirmFrames = 0;
+        brightConfirmFrames++;
+        if (!boxStateOpen && !isSlideShowing && brightConfirmFrames >= 2) {
+          boxStateOpen = true;
+          brightConfirmFrames = 0;
+          triggerSlide("宝箱あり");
+        }
+      } else if (isDark) {
+        brightConfirmFrames = 0;
+        darkConfirmFrames++;
+        // 暗い状態が2回続いたら確実に消灯状態へ戻す
+        if (darkConfirmFrames >= 2 && (boxStateOpen || isSlideShowing || document.getElementById("slide-img").classList.contains("visible"))) {
+          boxStateOpen = false;
+          isSlideShowing = false;
+          darkConfirmFrames = 0;
+          forceHideSlide();
+        }
+      } else {
+        darkConfirmFrames = 0;
+        brightConfirmFrames = 0;
+      }
+    }
+    prevFrameData = null;
+    return;
+  }
+
+  // --- モードB：宝箱なし（通り過ぎる大きな動きは弾き、立ち止まりでフェードイン） ---
+  let faceDetected = false;
+  let changeRatio = 0;
+
+  if (faceDetector) {
+    try {
+      const faces = await faceDetector.detect(canvas);
+      if (faces && faces.length > 0) {
+        const maxRatio = Math.max(...faces.map(f => Math.round((f.boundingBox.width / w) * 100)));
+        if (maxRatio >= config.faceSizePercent) {
+          faceDetected = true;
+        }
+      }
+    } catch (e) {
+      faceDetector = null;
+    }
+  }
+
+  if (prevFrameData) {
+    let changedPixels = 0;
+    const totalPixels = w * h;
+    for (let i = 0; i < frame.length; i += 4) {
+      const diff = Math.abs(frame[i] - prevFrameData[i]) +
+                   Math.abs(frame[i + 1] - prevFrameData[i + 1]) +
+                   Math.abs(frame[i + 2] - prevFrameData[i + 2]);
+      if (diff > 50) changedPixels++;
+    }
+    changeRatio = Math.round((changedPixels / totalPixels) * 100);
+  }
+  prevFrameData = new Uint8ClampedArray(frame);
+
+  const isCandidate = faceDetected || (changeRatio >= config.faceSizePercent && changeRatio <= 24);
+
+  if (isCandidate) {
+    stayFrames++;
+  } else {
+    stayFrames = Math.max(0, stayFrames - 1);
+  }
+
+  updateStatus(`【宝箱なし】変化量: ${changeRatio}% / 立ち止まり判定: ${stayFrames}/5（閾値: ${config.faceSizePercent}%）`);
+
+  if (!isSettingsOpen && !isSlideShowing && !isCooldown && stayFrames >= 5) {
+    stayFrames = 0;
+    triggerSlide("宝箱なし");
+  }
+}
+
+function updateStatus(text) {
+  if (isSettingsOpen) {
+    document.getElementById("sensor-status").textContent = text;
+  }
+}
+
+loadStorage();
+startCamera();
+</script>
+</body>
+</html>
